@@ -12,6 +12,7 @@
   <a href="https://arxiv.org/abs/2601.02918"><img src="https://img.shields.io/badge/arXiv-2601.02918-b31b1b.svg" alt="arXiv"></a>
   <a href="https://ethanliang99.github.io/ZOOMIQA-Projectpage/"><img src="https://img.shields.io/badge/Project-Page-1f6feb.svg" alt="Project page"></a>
   <a href="https://huggingface.co/Ethanliang99/Zoom-IQA-7B"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Zoom--IQA--7B-ffcc4d.svg" alt="Hugging Face"></a>
+  <a href="https://huggingface.co/datasets/Ethanliang99/GR-IQA"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Dataset-GR--IQA-ffcc4d.svg" alt="GR-IQA dataset"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-3da639.svg" alt="License"></a>
 </p>
 
@@ -23,17 +24,25 @@ Official evaluation code for **Zoom-IQA: Image Quality Assessment with Reliable
 Region-Aware Reasoning**.
 
 [Paper](https://arxiv.org/abs/2601.02918) ·
-[Project page](https://ethanliang99.github.io/ZOOMIQA-Projectpage/)
+[Project page](https://ethanliang99.github.io/ZOOMIQA-Projectpage/) ·
+[Dataset](https://huggingface.co/datasets/Ethanliang99/GR-IQA) ·
+[Training](#training)
 
 The inference checkpoint is available on Hugging Face:
 [Ethanliang99/Zoom-IQA-7B](https://huggingface.co/Ethanliang99/Zoom-IQA-7B).
-The GR-IQA training data and training code are planned for a later release.
+The **GR-IQA training dataset is now available** on Hugging Face:
+[Ethanliang99/GR-IQA](https://huggingface.co/datasets/Ethanliang99/GR-IQA).
+We use [LLaMA-Factory](https://github.com/hiyouga/LLaMA-Factory) for the first-stage
+SFT training; see the [training instructions](#training) below.
+The second-stage reinforcement learning (RL) training code is being cleaned up
+and will be released.
 
-Benchmark images are not redistributed. Download each benchmark from its
-official source and provide the local paths described below.
+Benchmark evaluation images are not bundled in this code repository. Download
+each benchmark from its official source and provide the local paths described below.
 
 ## 📰 News
 
+- **[2026.10.14]** 📊 The [GR-IQA training dataset](https://huggingface.co/datasets/Ethanliang99/GR-IQA) is now available, together with [SFT training instructions](#training) using LLaMA-Factory. RL training code is being prepared for release.
 - **[2026.08.20]** 🎉 Inference and evaluation code is released.
 - **[2026.08.20]** 🤗 The `Zoom-IQA-7B` checkpoint is released on Hugging Face.
 - **[2026.01.06]** 📄 Our paper is available on [arXiv](https://arxiv.org/abs/2601.02918).
@@ -42,8 +51,92 @@ official source and provide the local paths described below.
 
 - [x] Release the Zoom-IQA-7B inference checkpoint
 - [x] Release the inference and benchmark evaluation code
-- [ ] Release the GR-IQA training data
-- [ ] Release the training code
+- [x] Release the [GR-IQA training data](https://huggingface.co/datasets/Ethanliang99/GR-IQA)
+- [x] Provide first-stage SFT training instructions using LLaMA-Factory
+- [ ] Release the second-stage RL training code (being cleaned up)
+
+<a id="training"></a>
+
+## 🎓 Training
+
+### Stage 1: SFT based on Qwen2.5-VL-Instruct (Recommended)
+
+We use [LLaMA-Factory](https://github.com/hiyouga/LLaMA-Factory) to train the SFT
+model on our released [GR-IQA dataset](https://huggingface.co/datasets/Ethanliang99/GR-IQA).
+
+**1. Install LLaMA-Factory in a separate training environment.**
+
+The example below uses LLaMA-Factory `v0.9.3`, which contains the
+[`qwen2_5vl_full_sft.yaml` example](https://github.com/hiyouga/LLaMA-Factory/blob/v0.9.3/examples/train_full/qwen2_5vl_full_sft.yaml).
+This pin keeps the example path reproducible as upstream examples change.
+
+```bash
+conda create -n zoom-iqa-sft python=3.11 -y
+conda activate zoom-iqa-sft
+git clone --branch v0.9.3 https://github.com/hiyouga/LLaMA-Factory.git LLaMA-Factory
+cd LLaMA-Factory
+pip install -e ".[torch,metrics,deepspeed]"
+```
+
+The upstream full-SFT example uses DeepSpeed ZeRO-3. Run training on a compatible
+CUDA GPU setup.
+
+**2. Download and configure GR-IQA.**
+
+Run the following from the LLaMA-Factory repository root:
+
+```bash
+python - <<'PY'
+from huggingface_hub import snapshot_download
+
+snapshot_download(
+    repo_id="Ethanliang99/GR-IQA",
+    repo_type="dataset",
+    local_dir="data/GR-IQA",
+)
+PY
+```
+
+The dataset includes `sft_restoration_v2.json`, original images in `koniq/images/`,
+follow-up crop images in `koniq/crops/`, and a LLaMA-Factory `dataset_info.json`.
+Conversations use ShareGPT-style `messages` and `images` fields, with image paths
+relative to the downloaded dataset root. Preserve this directory structure.
+
+For the data format, see LLaMA-Factory's
+[data preparation guide](https://github.com/hiyouga/LLaMA-Factory/blob/v0.9.3/data/README.md#multimodal-image-dataset)
+and [multimodal image example](https://github.com/hiyouga/LLaMA-Factory/blob/main/data/mllm_demo.json).
+Setting `dataset_dir` to `data/GR-IQA` uses the released `dataset_info.json`
+directly. If you use a shared data directory instead, merge the released dataset
+entry into that directory's `dataset_info.json` and update the paths accordingly.
+
+Update the following fields in `examples/train_full/qwen2_5vl_full_sft.yaml`,
+keeping the other SFT settings from the upstream example:
+
+```yaml
+model_name_or_path: Qwen/Qwen2.5-VL-7B-Instruct
+dataset: sft_restoration_v2
+dataset_dir: data/GR-IQA
+media_dir: data/GR-IQA
+template: qwen2_vl
+max_samples: null
+output_dir: saves/zoom-iqa-7b/full/sft
+```
+
+`max_samples: null` removes the upstream demo's 1,000-example cap. The upstream
+configuration is a starting point; adjust sequence length, image resolution,
+batch size, and optimization settings for your training setup.
+
+**3. Train the SFT model.**
+
+```bash
+llamafactory-cli train examples/train_full/qwen2_5vl_full_sft.yaml
+```
+
+### Stage 2: Reinforcement learning (RL)
+
+The second-stage RL training code is being cleaned up and will be released in
+this repository. We will update this section with the training instructions
+when it is available.
 
 ## 🔧 Installation
 
@@ -104,7 +197,7 @@ result = predictor.predict("/path/to/your_image.jpg")
 print(result["rating"])
 ```
 
-## 📂 Data format
+## 📂 Evaluation data format
 
 Each annotation file is a JSON list. Every row must contain an image path and a
 ground-truth score:
